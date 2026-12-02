@@ -96,8 +96,8 @@ class DAATGNMemory(torch.nn.Module):
         return mem_update_graph.mem_graph(
             ei_src.to(torch.int64).contiguous(),
             ei_dst.to(torch.int64).contiguous(),
-            pos_node_s.to(torch.int64).contiguous(),
-            pos_node_d.to(torch.int64).contiguous(),
+            pos_node_s.to(ei_src.device, torch.int64).contiguous(),
+            pos_node_d.to(ei_src.device, torch.int64).contiguous(),
             batch_size
         )
 
