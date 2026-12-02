@@ -3,8 +3,8 @@ from setuptools import find_packages, setup
 from torch.utils.cpp_extension import BuildExtension, CUDAExtension, CppExtension
 
 # Build fat binaries once so compiled extensions run across common cluster GPUs:
-# 7.5=RTX 2080 Ti, 8.0=A100, 8.6=A16/A40, 8.9=L4/L40S, 9.0+PTX=H100 forward-compatible PTX.
-os.environ.setdefault("TORCH_CUDA_ARCH_LIST", "7.5;8.0;8.6;8.9;9.0+PTX")
+# 6.1=GTX 1080 Ti, 7.0=V100, 7.5=RTX 2080 Ti, 8.0=A100, 8.6=A16/A40, 8.9=L4/L40S, 9.0+PTX=H100 forward-compatible PTX.
+os.environ.setdefault("TORCH_CUDA_ARCH_LIST", "6.1;7.0;7.5;8.0;8.6;8.9;9.0+PTX")
 
 setup(
     name="prism",

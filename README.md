@@ -30,10 +30,13 @@ Mitigates stale memory problems within large batches using dependency-aware appr
 
 ## ⚙️ Build Instructions
 
-Default assumption (Unity cluster): load CUDA before building extensions:
+CUDA 11.8's `nvcc` only accepts gcc <= 11 (`environment.yml` pins gcc 11).
+
+Default assumption (Unity cluster): after `conda activate`, load CUDA and build with the gcc 9.4 it loads (needed if your env's conda gcc is newer than 11; the `pip install` commands below build too, so run them in the same shell):
 
 ```bash
 module load cuda/11.8
+export CC="$GCC_SPACK_ROOT/bin/gcc" CXX="$GCC_SPACK_ROOT/bin/g++"
 ```
 
 To compile the custom C++ and CUDA extensions (TCI Engine and GRN-Stream Sampler):
@@ -42,7 +45,7 @@ To compile the custom C++ and CUDA extensions (TCI Engine and GRN-Stream Sampler
 python setup.py build_ext --inplace
 ```
 
-If you are not on Unity, make sure CUDA Toolkit headers are available, then build:
+If you are not on Unity, make sure CUDA Toolkit headers and a gcc <= 11 are available, then build:
 
 ```bash
 export CUDA_HOME=/path/to/cuda
@@ -87,12 +90,6 @@ python main.py --data tgbl-wiki --offload-mode on
 python main.py --data tgbl-wiki --offload-mode auto --auto-offload-gpu-mem-pct 85
 ```
 
-To run with disk offloading
-
-```bash
-python dart_linkpred.py --data tgbl-wiki --bs 1024 --lr 0.001 --deliver_to neighbor --val_neg 5
-```
-
 ## 📦 Using PRISM As A Python Package
 
 You can use PRISM either with the provided conda environment, or as a lightweight extension on top of an existing `torch + pyg + tgb` setup.
@@ -108,7 +105,7 @@ pip install -e . --no-build-isolation
 
 ### Option B: Existing Environment (Lightweight Extension)
 
-If you already have compatible `torch`, `torch-geometric`, and `py-tgb` installed:
+If you already have Python >= 3.10 and compatible `torch`, `torch-geometric`, and `py-tgb` installed:
 
 ```bash
 python setup.py build_ext --inplace
@@ -152,7 +149,7 @@ test_result = exp.test()        # run test once, separately
 `PrismConfig` defaults and meanings:
 
 - `data="tgbl-wiki"`: built-in dataset name (used when `dataset_csv` and `dataset_dir` are not set).
-- `dataset_root="datasets"`: root directory for built-in datasets (`data=...` mode). Absolute paths are used directly; relative paths are resolved from your current working directory.
+- `dataset_root="datasets"`: root directory for built-in datasets (`data=...` mode). Absolute paths are used directly; relative paths are resolved from your current working directory, and if the dataset is not there, from the folder that contains the PRISM checkout (e.g. `../datasets` next to `PRISM/`). Missing datasets are downloaded automatically.
 - `batch_size=1024`: minibatch size for train/val/test loaders.
 - `lr=1e-3`: optimizer learning rate.
 - `k_value=10`: number of temporal neighbors sampled per node.
@@ -270,6 +267,8 @@ print(result["summary"])  # includes best_val_mean/std and test_mean/std
 | `--lr`         | Learning rate                                                                            |
 | `--mxtt`       | Max training time in hours *(Default: 48)*                                               |
 | `--mxet`       | Max total execution time (train + val) in hours *(Default: 72)*                          |
+| `--patience`   | Early-stopping patience in epochs *(Default: `--num_epoch`, i.e. no early stopping)*     |
+| `--num_run`    | Number of runs, with seeds `--seed`, `--seed`+1, ... *(Default: 1)*                      |
 | `--debug`      | If true, disables validation *(Default: False)*                                          |
 | `--custom_neg` | Use custom negative sampler *(Not implemented yet)*                                      |
 | `--deliver_to` | Message delivery target: `self` (TGN, TNCN, Jodie) or `neighbor` (APAN) *(Default: self)* |
@@ -277,6 +276,7 @@ print(result["summary"])  # includes best_val_mean/std and test_mean/std
 | `--embedding`  | Embedding type: `gat` (TGN, APAN, TNCN) or `time_emb` (Jodie) *(Default: gat)*           |
 | `--val_neg`    | Number of negatives during validation. `-1` means use all available. *(Default: -1)*     |
 | `--no-ns`      | Disable loading offline negative samples for built-in datasets. By default negatives are loaded when available. |
+| `--full_test`  | Test with all available negatives, ignoring `--val_neg` (which otherwise applies to test too) |
 | `--chunk_size` | Temporal chunk size used in GRN-Stream preprocessing *(Default: 256)*                     |
 | `--skip_cnt`   | Skip/coalescing control for neighbor-delivery sampling path *(Default: 16)*               |
 | `--m_pass`     | Number of intra-batch memory refinement passes *(Default: 3)*                             |

@@ -40,9 +40,12 @@ def main():
     custom_parser.add_argument('--val_neg', type=int, default=-1)
     # custom_parser.add_argument('--ns', type=bool, default=True)
     custom_parser.add_argument('--no-ns', dest='ns', action='store_false', help='Disable negative sampling')
+    custom_parser.add_argument('--full_test', action='store_true', help='Do not consider val_neg for test')
     custom_parser.add_argument('--chunk_size', type=int, default=256)
     custom_parser.add_argument('--skip_cnt', type=int, default=16)
     custom_parser.add_argument('--m_pass', type=int, default=3)
+    custom_parser.add_argument('--patience', type=int, default=None)
+    custom_parser.add_argument('--num_run', type=int, default=1)
     custom_parser.add_argument(
         '--offload-mode',
         choices=['auto', 'off', 'on'],
@@ -88,7 +91,10 @@ def main():
 
     # Step 2: Replace sys.argv with only recognized args for get_args
     sys.argv = [sys.argv[0]] + remaining_argv
-    args, _ = get_args()
+    try:
+        args, _ = get_args()
+    except SystemExit:
+        sys.exit(0 if {'-h', '--help'} & set(remaining_argv) else 1)
     args.mxtt = custom_args.mxtt
     args.mxet = custom_args.mxet
     args.debug = custom_args.debug
@@ -98,6 +104,7 @@ def main():
     args.embedding = custom_args.embedding
     args.val_neg = custom_args.val_neg
     args.load_ns = custom_args.ns
+    args.full_test = custom_args.full_test
     args.chunk_size = custom_args.chunk_size
     args.skip_cnt = custom_args.skip_cnt
     args.m_pass = custom_args.m_pass 
@@ -110,8 +117,8 @@ def main():
     os.environ["PRISM_TENSOR_STORE_MODE"] = args.tensor_store_mode
 
     # args.num_epoch =  1000
-    args.num_run = 1
-    args.patience = args.num_epoch
+    args.num_run = custom_args.num_run
+    args.patience = args.num_epoch if custom_args.patience is None else custom_args.patience
 
     print("INFO: Arguments:", args)
     print(f"INFO: Offload mode: {args.offload_mode}")
@@ -381,6 +388,8 @@ def main():
             early_stopper.load_checkpoint(model)
             # final testing
             start_test = timeit.default_timer()
+            if args.full_test:
+                targs['val_neg'] = -1
             perf_metric_test, max_seen_eid = test(targs, max_seen_id, split_mode="test")
 
             print(f"INFO: Test: Evaluation Setting: >>> ONE-VS-MANY <<< ")

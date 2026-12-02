@@ -11,8 +11,21 @@
 #SBATCH -q long
 
 
-module load conda/latest
+module load conda/latest cuda/11.8
 conda activate prism-pyg
+
+SUF=$(python -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))')
+mkdir -p build
+(
+    flock 9
+    for m in preprocessor sampler mem_update_graph mapped_scatter chunkio; do
+        if [ ! -f "$m$SUF" ]; then
+            CC="$GCC_SPACK_ROOT/bin/gcc" CXX="$GCC_SPACK_ROOT/bin/g++" MAX_JOBS="$SLURM_CPUS_PER_TASK" \
+                python setup.py build_ext --inplace || exit 1
+            break
+        fi
+    done
+) 9>build/.build.lock || exit 1
 
 python main.py --data tgbl-wiki --deliver_to self --decoder fc \
     --bs 2048 --lr 0.001 --num_epoch 200 --patience 10 --num_run 1 \

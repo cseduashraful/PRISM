@@ -23,9 +23,9 @@ dependencies:
   - ninja
   - setuptools
   - cmake
-  - cxx-compiler
-  - gcc_linux-64
-  - gxx_linux-64
+  - cxx-compiler=1.5.2
+  - gcc_linux-64=11
+  - gxx_linux-64=11
   - pytorch=2.2.*
   - pytorch-cuda=11.8
   - pyg=2.5.*

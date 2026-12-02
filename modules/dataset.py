@@ -213,6 +213,7 @@ class LinkPropPredDataset(object):
 
         # Respect user-specified dataset roots:
         # absolute paths stay absolute; relative paths are resolved from CWD.
+        rel_root = None if osp.isabs(root) else root
         root = root if osp.isabs(root) else osp.abspath(root)
 
         if meta_dict is None:
@@ -221,6 +222,8 @@ class LinkPropPredDataset(object):
         else:
             self.dir_name = meta_dict["dir_name"]
         self.root = osp.join(root, self.dir_name)
+        if rel_root is not None and not osp.isdir(self.root):
+            self.root = osp.join(osp.dirname(osp.dirname(osp.dirname(osp.abspath(__file__)))), rel_root, self.dir_name)
         self.meta_dict = meta_dict
         if "fname" not in self.meta_dict:
             self.meta_dict["fname"] = self.root + "/" + self.name + "_edgelist.csv"
@@ -352,60 +355,51 @@ class LinkPropPredDataset(object):
             print("raw file found, skipping download")
             return
 
-        inp = input(
-            "Will you download the dataset(s) now? (y/N)\n"
-        ).lower()  # ask if the user wants to download the dataset
+        print(
+            f"{BColors.WARNING}Download started, this might take a while . . . {BColors.ENDC}"
+        )
+        print(f"Dataset title: {self.name}")
 
-        if inp == "y":
-            print(
-                f"{BColors.WARNING}Download started, this might take a while . . . {BColors.ENDC}"
-            )
-            print(f"Dataset title: {self.name}")
-
-            if self.url is None:
-                raise Exception("Dataset url not found, download not supported yet.")
-            elif is_drive_link(self.url):
-                # breakpoint()
-                if osp.isdir(self.root):
-                    print("Dataset directory is ", self.root)
-                else:
-                    os.makedirs(self.root)
-
-                path_download = self.root + "/" + self.name + ".zip"
-                download_file_from_google_drive(extract_file_id(self.url), path_download)
-                with zipfile.ZipFile(path_download, "r") as zip_ref:
-                    zip_ref.extractall(self.root)
-                print(f"{BColors.OKGREEN}Download completed {BColors.ENDC}")
-                self.version_passed = True
-                
+        if self.url is None:
+            raise Exception("Dataset url not found, download not supported yet.")
+        elif is_drive_link(self.url):
+            # breakpoint()
+            if osp.isdir(self.root):
+                print("Dataset directory is ", self.root)
             else:
-                
-                r = requests.get(self.url, stream=True)
-                # download_dir = self.root + "/" + "download"
-                if osp.isdir(self.root):
-                    print("Dataset directory is ", self.root)
-                else:
-                    os.makedirs(self.root)
+                os.makedirs(self.root)
 
-                path_download = self.root + "/" + self.name + ".zip"
-                with open(path_download, "wb") as f:
-                    total_length = int(r.headers.get("content-length"))
-                    for chunk in progress.bar(
-                        r.iter_content(chunk_size=1024),
-                        expected_size=(total_length / 1024) + 1,
-                    ):
-                        if chunk:
-                            f.write(chunk)
-                            f.flush()
-                # for unzipping the file
-                with zipfile.ZipFile(path_download, "r") as zip_ref:
-                    zip_ref.extractall(self.root)
-                print(f"{BColors.OKGREEN}Download completed {BColors.ENDC}")
-                self.version_passed = True
+            path_download = self.root + "/" + self.name + ".zip"
+            download_file_from_google_drive(extract_file_id(self.url), path_download)
+            with zipfile.ZipFile(path_download, "r") as zip_ref:
+                zip_ref.extractall(self.root)
+            print(f"{BColors.OKGREEN}Download completed {BColors.ENDC}")
+            self.version_passed = True
+            
         else:
-            raise Exception(
-                BColors.FAIL + "Data not found error, download " + self.name + " failed"
-            )
+            
+            r = requests.get(self.url, stream=True)
+            # download_dir = self.root + "/" + "download"
+            if osp.isdir(self.root):
+                print("Dataset directory is ", self.root)
+            else:
+                os.makedirs(self.root)
+
+            path_download = self.root + "/" + self.name + ".zip"
+            with open(path_download, "wb") as f:
+                total_length = int(r.headers.get("content-length"))
+                for chunk in progress.bar(
+                    r.iter_content(chunk_size=1024),
+                    expected_size=(total_length / 1024) + 1,
+                ):
+                    if chunk:
+                        f.write(chunk)
+                        f.flush()
+            # for unzipping the file
+            with zipfile.ZipFile(path_download, "r") as zip_ref:
+                zip_ref.extractall(self.root)
+            print(f"{BColors.OKGREEN}Download completed {BColors.ENDC}")
+            self.version_passed = True
 
     def generate_processed_files(self) -> pd.DataFrame:
         r"""
