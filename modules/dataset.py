@@ -3,6 +3,7 @@ import sys
 from typing import Optional, Dict, Any, Tuple
 import os
 import os.path as osp
+import fcntl
 import numpy as np
 import pandas as pd
 import zipfile
@@ -274,16 +275,19 @@ class LinkPropPredDataset(object):
         self._node_type = None
         self._node_id = None
 
-        self.download()
-        # check if the root directory exists, if not create it
-        if osp.isdir(self.root):
-            print("Dataset directory is ", self.root)
-        else:
-            # os.makedirs(self.root)
-            raise FileNotFoundError(f"Directory not found at {self.root}")
+        os.makedirs(osp.dirname(self.root), exist_ok=True)
+        with open(self.root + ".lock", "a") as lock_file:
+            fcntl.flock(lock_file, fcntl.LOCK_EX)
+            self.download()
+            # check if the root directory exists, if not create it
+            if osp.isdir(self.root):
+                print("Dataset directory is ", self.root)
+            else:
+                # os.makedirs(self.root)
+                raise FileNotFoundError(f"Directory not found at {self.root}")
 
-        if preprocess:
-            self.pre_process()
+            if preprocess:
+                self.pre_process()
 
         self.min_dst_idx, self.max_dst_idx = int(self._full_data["destinations"].min()), int(self._full_data["destinations"].max())
 

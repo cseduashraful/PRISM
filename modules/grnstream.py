@@ -27,7 +27,7 @@ class GRN_Stream:
         backend_name is either 'disk-offload' or 'in-memory'.
         """
         def _build_disk():
-            folder_name = f"cache_{uuid4().hex[:8]}"
+            folder_name = f"cache_{os.environ.get('SLURM_JOB_ID', 'local')}_{uuid4().hex[:8]}"
             outdir = "preproc_out/" + folder_name
             atexit.register(shutil.rmtree, os.path.abspath(outdir), True)
             tci_stream = chunkio.preprocess_streaming(

@@ -27,6 +27,9 @@ mkdir -p build
     done
 ) 9>build/.build.lock || exit 1
 
+trap 'rm -rf preproc_out/cache_"$SLURM_JOB_ID"_*' EXIT
+trap 'exit 143' TERM
+
 python main.py --data tgbl-wiki --deliver_to self --decoder fc \
     --bs 2048 --lr 0.001 --num_epoch 200 --patience 10 --num_run 1 \
     --tensor-store-mode on --cache-data-on-gpu --offload-mode auto
