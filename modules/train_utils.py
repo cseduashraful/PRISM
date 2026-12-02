@@ -392,6 +392,23 @@ def vectorized_getMem_graph(od_updated, bs, max_seen_eid):
 
 
 
+def strict_cutoff(row_t, batch_t):
+    return torch.searchsorted(batch_t.contiguous(), row_t.contiguous())
+
+
+def causal_meta(n_rows, n_first, root_ts, first_hop_edge_index, own_first_hop):
+    device = root_ts.device
+    n_query = root_ts.size(0)
+    kind = torch.full((n_rows,), 2, dtype=torch.long, device=device)
+    kind[n_query:n_first] = 1
+    kind[:n_query] = 0
+    row_t = torch.full((n_rows,), float('-inf'), dtype=root_ts.dtype, device=device)
+    row_t[:n_query] = root_ts
+    owner = torch.cat([first_hop_edge_index[1], torch.arange(n_query, device=device)])
+    ctx = torch.cat([first_hop_edge_index[0], own_first_hop])
+    return row_t, kind, torch.unique(owner * n_rows + ctx)
+
+
 def getMem_graph(model, neighbor_loader, edge_index, n_id, e_id, bs, max_seen_eid, src, pos_dst, device):
     bmsk = e_id>max_seen_eid
     bdst = torch.arange(bs*2)
@@ -490,6 +507,7 @@ def train(targs, max_seen_id):
         root_ts = torch.cat([t, t, t], dim = 0).double()
         root_nodes = torch.cat([src, pos_dst, neg_dst], dim = 0)
         n_id, e_id, edge_index = neighbor_loader.sample(root_nodes, root_ts)
+        first_hop_edge_index, own_first_hop, n_first = edge_index, neighbor_loader.assoc[root_nodes].clone(), n_id.shape[0]
         # breakpoint()
         if decoder == 'NCN':
             nid_ts = root_ts.new_full((n_id.shape[0],), root_ts.min())
@@ -587,7 +605,7 @@ def train(targs, max_seen_id):
             mem_graph_quad = mem_graph_quad_uf
             # breakpoint()
 
-            remap_partial = model['memory'].mem_graph(n_id[:3*bs],torch.arange(3*bs).to(device) , src, pos_dst)
+            remap_partial = model['memory'].mem_graph(n_id[:3*bs], strict_cutoff(root_ts, root_ts[:bs]), src, pos_dst)
             remap_fall_back = neighbor_loader.assoc[n_id[:3*bs]]
             remap = torch.where(remap_partial != -1, remap_partial, remap_fall_back)
 
@@ -614,7 +632,9 @@ def train(targs, max_seen_id):
             last_update = torch.cat([last_update[remap], last_update[3*bs:]])
             
             # breakpoint()
-            ei_src_all = model['memory'].mem_graph(n_id[edge_index[0,:]],edge_index[1,:] , src, pos_dst)
+            row_t = root_ts.new_full((n_id.shape[0],), root_ts.min())
+            row_t[:3*bs] = root_ts
+            ei_src_all = model['memory'].mem_graph(n_id[edge_index[0,:]], strict_cutoff(row_t[edge_index[1,:]], root_ts[:bs]), src, pos_dst)
 
             updated_src = torch.where(ei_src_all != -1, ei_src_all, edge_index[0, :])
             edge_index = torch.stack([updated_src, edge_index[1,:]])
@@ -646,8 +666,9 @@ def train(targs, max_seen_id):
                 src_re = torch.arange(bs)
                 pos_re = torch.arange(bs, 2*bs)
                 neg_re = torch.arange(2*bs, 3*bs)
-                pos_out = model['link_pred'](z, edge_index, torch.stack([src_re,pos_re]), 2, cn_time_decay=False, time_info=time_info)
-                neg_out = model['link_pred'](z, edge_index, torch.stack([src_re,neg_re]), 2, cn_time_decay=False, time_info=time_info)
+                meta = causal_meta(n_id.shape[0], n_first, root_ts, first_hop_edge_index, own_first_hop)
+                pos_out = model['link_pred'](z, edge_index, torch.stack([src_re,pos_re]), 2, cn_time_decay=False, time_info=time_info, meta=meta)
+                neg_out = model['link_pred'](z, edge_index, torch.stack([src_re,neg_re]), 2, cn_time_decay=False, time_info=time_info, meta=meta)
 
             else:
                 pos_out = model['link_pred'](z[0:bs], z[bs:2*bs])
@@ -753,6 +774,7 @@ def test_new(targs, max_seen_id, split_mode):
             root_nodes = torch.cat([pos_src, pos_dst, neg_dst], dim = 0).to(device)
             # breakpoint()
             n_id, e_id, edge_index = neighbor_loader.sample(root_nodes, root_ts)
+            first_hop_edge_index, own_first_hop, n_first = edge_index, neighbor_loader.assoc[root_nodes].clone(), n_id.shape[0]
             if decoder == 'NCN':
                 nid_ts = root_ts.new_full((n_id.shape[0],), root_ts.min())
                 nid_ts[:root_nodes.shape[0]] = root_ts
@@ -813,14 +835,16 @@ def test_new(targs, max_seen_id, split_mode):
                 z_m, last_update = model['memory'](n_id, mem_graph_quad[0:2,:], b_t, b_raw_msg, b_isrc, delivery_addr = mem_graph_quad[2])
 
 
-                remap_partial = model['memory'].mem_graph(n_id[:3*bs],torch.arange(3*bs).to(device) , pos_src, pos_dst)
+                remap_partial = model['memory'].mem_graph(n_id[:3*bs], strict_cutoff(root_ts, root_ts[:bs]), pos_src, pos_dst)
                 remap_fall_back = neighbor_loader.assoc[n_id[:3*bs]]
                 remap = torch.where(remap_partial != -1, remap_partial, remap_fall_back)
 
                 z_m = torch.cat([z_m[remap], z_m[3*bs:]])
                 last_update = torch.cat([last_update[remap], last_update[3*bs:]])
 
-                ei_src_all = model['memory'].mem_graph(n_id[edge_index[0,:]],edge_index[1,:] , pos_src, pos_dst)
+                row_t = root_ts.new_full((n_id.shape[0],), root_ts.min())
+                row_t[:3*bs] = root_ts
+                ei_src_all = model['memory'].mem_graph(n_id[edge_index[0,:]], strict_cutoff(row_t[edge_index[1,:]], root_ts[:bs]), pos_src, pos_dst)
                 updated_src = torch.where(ei_src_all != -1, ei_src_all, edge_index[0, :])
                 edge_index = torch.stack([updated_src, edge_index[1,:]])
 
@@ -857,10 +881,11 @@ def test_new(targs, max_seen_id, split_mode):
                 src_re = torch.arange(bs)
                 pos_re = torch.arange(bs, 2*bs)
                 neg_re = torch.arange(2*bs, 3*bs)
+                meta = causal_meta(n_id.shape[0], n_first, root_ts, first_hop_edge_index, own_first_hop)
                 if i == 0:
-                    pos_out = model['link_pred'](z, edge_index, torch.stack([src_re,pos_re]), 2, cn_time_decay=False, time_info=time_info)
+                    pos_out = model['link_pred'](z, edge_index, torch.stack([src_re,pos_re]), 2, cn_time_decay=False, time_info=time_info, meta=meta)
                     preds.append(pos_out)
-                neg_out = model['link_pred'](z, edge_index, torch.stack([src_re,neg_re]), 2, cn_time_decay=False, time_info=time_info)
+                neg_out = model['link_pred'](z, edge_index, torch.stack([src_re,neg_re]), 2, cn_time_decay=False, time_info=time_info, meta=meta)
                 preds.append(neg_out)
             else:
                 if i == 0:

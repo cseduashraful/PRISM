@@ -9,6 +9,20 @@ from torch_sparse.matmul import spmm_max, spmm_mean, spmm_add
 
 from modules.NCNDecoder.utils import adjoverlap, DropAdj, sparse_diff, sparse_intersect
 
+
+def causal_filter(S, meta, tar_i, tar_j):
+    row_t, kind, own_key = meta
+    r, c, v = S.coo()
+    n = S.size(1)
+    ti, tj = tar_i.to(c.device)[r], tar_j.to(c.device)[r]
+    k = kind[c]
+    keep = k == 2
+    keep |= (k == 0) & ((row_t[c] < row_t[ti]) | (c == ti) | (c == tj))
+    keep |= (k == 1) & (torch.isin(ti * n + c, own_key) | torch.isin(tj * n + c, own_key))
+    return SparseTensor(row=r[keep], col=c[keep], value=None if v is None else v[keep],
+                        sparse_sizes=S.sparse_sizes())
+
+
 class NCNPredictor(torch.nn.Module):
     cndeg: Final[int]
     def __init__(self,
@@ -36,8 +50,9 @@ class NCNPredictor(torch.nn.Module):
             nn.Linear(hidden_channels, out_channels)
         )
 
-    def get_cn_emb(self, x, edge_index, tar_ei, NCN_mode, cn_time_decay=False, time_info=None):
+    def get_cn_emb(self, x, edge_index, tar_ei, NCN_mode, cn_time_decay=False, time_info=None, meta=None):
         tar_i, tar_j = tar_ei[0], tar_ei[1]
+        assert meta is None or NCN_mode == 2
         if cn_time_decay:
             assert time_info is not None
             last_update, pos_t = time_info
@@ -106,6 +121,10 @@ class NCNPredictor(torch.nn.Module):
                 adj0[tar_i], adj1[tar_i], adj2[tar_i],
                 adj0[tar_j], adj1[tar_j], adj2[tar_j]
             )
+            if meta is not None:
+                i_1_v, j_1_v = causal_filter(i_1_v, meta, tar_i, tar_j), causal_filter(j_1_v, meta, tar_i, tar_j)
+                i_2_v = causal_filter(i_1_v.matmul(adj1), meta, tar_i, tar_j)
+                j_2_v = causal_filter(j_1_v.matmul(adj1), meta, tar_i, tar_j)
             i_0_e, i_1_e, i_2_e, j_0_e, j_1_e, j_2_e = (
                 i_0_v.fill_value_(1.0), i_1_v.fill_value_(1.0), i_2_v.fill_value_(1.0),
                 j_0_v.fill_value_(1.0), j_1_v.fill_value_(1.0), j_2_v.fill_value_(1.0)
@@ -135,6 +154,8 @@ class NCNPredictor(torch.nn.Module):
             delta_2_2 = (i_1_e * k3cycle[tar_i, tar_i].to_dense().diag().reshape(-1, 1) + 
                          j_1_e * k3cycle[tar_j, tar_j].to_dense().diag().reshape(-1, 1) + neg_cn_1_1) * u_v_value
             special_2_2 = cn_1_1.matmul(adj1)
+            if meta is not None:
+                special_2_2 = causal_filter(special_2_2, meta, tar_i, tar_j)
             delta_2_2 = delta_2_2 + special_2_2
 
             cn_1_2, cn_2_1 = cn_1_2 + delta_1_2, cn_2_1 + delta_2_1
@@ -183,15 +204,16 @@ class NCNPredictor(torch.nn.Module):
                            NCN_mode,
                            cn_time_decay=False,
                            time_info=None,
+                           meta=None,
                            ):
-        
+
         xi = x[tar_ei[0]]
         xj = x[tar_ei[1]]
         # x = x + self.xlin(x)
         # xij = self.xijlini(xi) + self.xijlinj(xj)
         xij = torch.mul(xi, xj).reshape(-1, x.size(1))
 
-        cn_emb = self.get_cn_emb(x, adjs, tar_ei, NCN_mode, cn_time_decay, time_info)
+        cn_emb = self.get_cn_emb(x, adjs, tar_ei, NCN_mode, cn_time_decay, time_info, meta=meta)
         xs = torch.cat([xij, cn_emb], dim=-1)
 
         xs.relu()
@@ -199,5 +221,5 @@ class NCNPredictor(torch.nn.Module):
 
         return xs
 
-    def forward(self, x, adj, tar_ei, NCN_mode, cn_time_decay=False, time_info=None):
-        return self.multidomainforward(x, adj, tar_ei, NCN_mode, cn_time_decay, time_info)
+    def forward(self, x, adj, tar_ei, NCN_mode, cn_time_decay=False, time_info=None, meta=None):
+        return self.multidomainforward(x, adj, tar_ei, NCN_mode, cn_time_decay, time_info, meta=meta)
