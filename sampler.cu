@@ -700,8 +700,85 @@ at::Tensor fused_find_and_collect(
 }
 
 
+__global__ void find_chunk_csr_kernel(
+    const int64_t* node_ids,
+    const double* timestamps,
+    const int64_t* node_first,
+    const int64_t* node_end,
+    const double* chunk_last_ts,
+    int64_t* output_chunk_ids,
+    int64_t* output_previous_chunk_ids,
+    int num_queries
+) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= num_queries) return;
+
+    int64_t node = node_ids[idx];
+    double ts = timestamps[idx];
+    int64_t first = node_first[node];
+    int64_t end = node_end[node];
+    if (first >= end) {
+        output_chunk_ids[idx] = -1;
+        output_previous_chunk_ids[idx] = -1;
+        return;
+    }
+
+    int64_t left = first, right = end - 1, found = -1;
+    while (left <= right) {
+        int64_t mid = left + (right - left) / 2;
+        if (chunk_last_ts[mid] >= ts) {
+            found = mid;
+            right = mid - 1;
+        } else {
+            left = mid + 1;
+        }
+    }
+
+    int64_t chunk = (found != -1) ? found : end - 1;
+    output_chunk_ids[idx] = chunk;
+    output_previous_chunk_ids[idx] = (chunk > first) ? chunk - 1 : -1;
+}
+
+
+std::vector<at::Tensor> find_chunk_csr(
+    at::Tensor node_ids,
+    at::Tensor timestamps,
+    at::Tensor node_first,
+    at::Tensor node_end,
+    at::Tensor chunk_last_ts
+) {
+    node_ids = node_ids.contiguous();
+    timestamps = timestamps.contiguous();
+    node_first = node_first.contiguous();
+    node_end = node_end.contiguous();
+    chunk_last_ts = chunk_last_ts.contiguous();
+    const int num_queries = node_ids.size(0);
+
+    auto output_chunk_ids = torch::full({num_queries}, -1, torch::dtype(torch::kInt64).device(node_ids.device()));
+    auto output_previous_chunk_ids = torch::full({num_queries}, -1, torch::dtype(torch::kInt64).device(node_ids.device()));
+    if (num_queries == 0) return {output_chunk_ids, output_previous_chunk_ids};
+
+    const int threads = 256;
+    const int blocks = (num_queries + threads - 1) / threads;
+
+    find_chunk_csr_kernel<<<blocks, threads>>>(
+        node_ids.data_ptr<int64_t>(),
+        timestamps.data_ptr<double>(),
+        node_first.data_ptr<int64_t>(),
+        node_end.data_ptr<int64_t>(),
+        chunk_last_ts.data_ptr<double>(),
+        output_chunk_ids.data_ptr<int64_t>(),
+        output_previous_chunk_ids.data_ptr<int64_t>(),
+        num_queries
+    );
+
+    return {output_chunk_ids, output_previous_chunk_ids};
+}
+
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def("find_chunk_from_last_ts", &find_chunk_from_last_ts, "Find chunk id using last timestamp");
+    m.def("find_chunk_csr", &find_chunk_csr, "Find chunk id per query from per-node chunk ranges");
     m.def("find_index_in_chunk", &find_index_in_chunk, "Find chunk id using last timestamp");
     m.def("collect_prev_k_ts", &collect_prev_k_ts, "Collect previous k timestamps across chunks");
     m.def("fused_find_and_collect", &fused_find_and_collect, "find index and then collect previous k events");

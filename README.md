@@ -163,6 +163,7 @@ test_result = exp.test()        # run test once, separately
 - `decoder="fc"`: link predictor decoder (`"fc"` or `"NCN"`).
 - `embedding="gat"`: embedding module (`"gat"` or `"time_emb"`).
 - `val_neg=5`: number of negatives per positive during validation/test (`-1` means use all available for offline negatives).
+- `neg_chunk=1`: negatives scored per evaluation pass; larger values are faster but use more GPU memory (same results).
 - `offload_mode="auto"`: sampler offloading mode (`"off"`, `"on"`, `"auto"`).
 - `tensor_store_mode="on"`: DAATGNMemory tensor-store mode (`"on"`, `"off"`, `"verify"`), same behavior as `main.py --tensor-store-mode`.
 - `cache_data_on_gpu=True`: cache dataset tensors (`t/msg/src`) on GPU at startup when CUDA is available.
@@ -276,6 +277,7 @@ print(result["summary"])  # includes best_val_mean/std and test_mean/std
 | `--embedding`  | Embedding type: `gat` (TGN, APAN, TNCN) or `time_emb` (Jodie) *(Default: gat)*           |
 | `--val_neg`    | Number of negatives during validation. `-1` means use all available. *(Default: -1)*     |
 | `--no-ns`      | Disable loading offline negative samples for built-in datasets. By default negatives are loaded when available. |
+| `--neg_chunk`  | Negatives scored per evaluation pass; larger is faster but uses more GPU memory, same results *(Default: 1)* |
 | `--full_test`  | Test with all available negatives, ignoring `--val_neg` (which otherwise applies to test too) |
 | `--chunk_size` | Temporal chunk size used in GRN-Stream preprocessing *(Default: 256)*                     |
 | `--skip_cnt`   | Skip/coalescing control for neighbor-delivery sampling path *(Default: 16)*               |

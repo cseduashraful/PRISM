@@ -17,10 +17,17 @@ def causal_filter(S, meta, tar_i, tar_j):
     ti, tj = tar_i.to(c.device)[r], tar_j.to(c.device)[r]
     k = kind[c]
     keep = k == 2
-    keep |= (k == 0) & ((row_t[c] < row_t[ti]) | (c == ti) | (c == tj))
+    keep |= (k == 0) & (row_t[c] < row_t[ti])
+    keep |= ((k == 0) | (k == 3)) & ((c == ti) | (c == tj))
     keep |= (k == 1) & (torch.isin(ti * n + c, own_key) | torch.isin(tj * n + c, own_key))
     return SparseTensor(row=r[keep], col=c[keep], value=None if v is None else v[keep],
                         sparse_sizes=S.sparse_sizes())
+
+
+def drop_targets(S, tar_i, tar_j, positive=False):
+    r, c, v = S.coo()
+    keep = (c != tar_i.to(c.device)[r]) & (c != tar_j.to(c.device)[r]) & ((v > 0) if positive else (v != 0))
+    return SparseTensor(row=r[keep], col=c[keep], value=v[keep], sparse_sizes=S.sparse_sizes())
 
 
 class NCNPredictor(torch.nn.Module):
@@ -157,16 +164,16 @@ class NCNPredictor(torch.nn.Module):
 
             cn_1_2, cn_2_1 = cn_1_2 + delta_1_2, cn_2_1 + delta_2_1
             cn_2_2 = cn_2_2 + delta_2_2
-            idx = torch.arange(0, len(tar_i), device=x.device).repeat(2)
-            u_v_mask = torch.cat([tar_i, tar_j], dim=0)
-
-            cn_1_2, cn_2_1, cn_2_2 = cn_1_2.to_dense(), cn_2_1.to_dense(), cn_2_2.to_dense()
-            cn_1_2[idx, u_v_mask] = 0
-            cn_2_1[idx, u_v_mask] = 0
-            cn_2_2[idx, u_v_mask] = 0
-            cn_2_2[cn_2_2 < 0] = 0
-
             if cn_time_decay:
+                idx = torch.arange(0, len(tar_i), device=x.device).repeat(2)
+                u_v_mask = torch.cat([tar_i, tar_j], dim=0)
+
+                cn_1_2, cn_2_1, cn_2_2 = cn_1_2.to_dense(), cn_2_1.to_dense(), cn_2_2.to_dense()
+                cn_1_2[idx, u_v_mask] = 0
+                cn_2_1[idx, u_v_mask] = 0
+                cn_2_2[idx, u_v_mask] = 0
+                cn_2_2[cn_2_2 < 0] = 0
+
                 cn_0_1, cn_1_0, cn_1_1 = cn_0_1.to_dense(), cn_1_0.to_dense(), cn_1_1.to_dense()
                 cn_0_1, cn_1_0, cn_1_1, cn_1_2, cn_2_1, cn_2_2 = (
                     cn_0_1 * time_decay_matrix,
@@ -177,7 +184,10 @@ class NCNPredictor(torch.nn.Module):
                     cn_2_2 * time_decay_matrix
                 )
                 cn_0_1, cn_1_0, cn_1_1 = SparseTensor.from_dense(cn_0_1), SparseTensor.from_dense(cn_1_0), SparseTensor.from_dense(cn_1_1)
-            cn_1_2, cn_2_1, cn_2_2 = SparseTensor.from_dense(cn_1_2), SparseTensor.from_dense(cn_2_1), SparseTensor.from_dense(cn_2_2)
+                cn_1_2, cn_2_1, cn_2_2 = SparseTensor.from_dense(cn_1_2), SparseTensor.from_dense(cn_2_1), SparseTensor.from_dense(cn_2_2)
+            else:
+                cn_1_2, cn_2_1 = drop_targets(cn_1_2, tar_i, tar_j), drop_targets(cn_2_1, tar_i, tar_j)
+                cn_2_2 = drop_targets(cn_2_2, tar_i, tar_j, positive=True)
             xcn_0_1, xcn_1_0, xcn_1_1, xcn_1_2, xcn_2_1, xcn_2_2 = (
                 spmm_add(cn_0_1, x), 
                 spmm_add(cn_1_0, x), 

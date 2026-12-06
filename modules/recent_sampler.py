@@ -15,12 +15,13 @@ class Recent_K_Sampler:
             self.skip_cnt = 1
 
         # Preprocess and store TCI structure on CPU
-        self.chunk_map = torch.tensor(sampler_data['chunk_map'], dtype=torch.long, device=device)
-        self.chunk_last_ts = torch.tensor(sampler_data['chunk_last_ts'], dtype=torch.float64, device=device)
+        node_ptr = torch.from_numpy(sampler_data['node_ptr']).to(device)
+        self.node_first, self.node_end = node_ptr[:-1], node_ptr[1:]
+        self.chunk_last_ts = torch.from_numpy(sampler_data['chunk_last_ts']).to(device)
 
-        self.ts_chunks_all_cpu = torch.tensor(sampler_data['ts_chunks'], dtype=torch.float64, pin_memory=True)
-        self.eid_chunks_all_cpu = torch.tensor(sampler_data['eid_chunks'], dtype=torch.int64, pin_memory=True)
-        self.other_node_chunks_all_cpu = torch.tensor(sampler_data['other_node_chunks'], dtype=torch.int64, pin_memory=True)
+        self.ts_chunks_all_cpu = torch.from_numpy(sampler_data['ts_chunks']).pin_memory()
+        self.eid_chunks_all_cpu = torch.from_numpy(sampler_data['eid_chunks']).pin_memory()
+        self.other_node_chunks_all_cpu = torch.from_numpy(sampler_data['other_node_chunks']).pin_memory()
 
         # CUDA streams
         self.prefetch_stream = torch.cuda.Stream(device=device)  # For background prefetching
@@ -43,12 +44,12 @@ class Recent_K_Sampler:
         # print("root ts: ", root_ts)
 #         chunk_map = chunk_map.contiguous()
 # chunk_last_ts = chunk_last_ts.contiguous()
-        chunk_ids, previous_chunk_ids = sampler.find_chunk_from_last_ts(
+        chunk_ids, previous_chunk_ids = sampler.find_chunk_csr(
             root_node,
             root_ts,
-            self.chunk_map,
-            self.chunk_last_ts,
-            self.max_chunk_per_node
+            self.node_first,
+            self.node_end,
+            self.chunk_last_ts
         )
         # breakpoint()
         # print("after")

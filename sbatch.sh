@@ -18,12 +18,10 @@ SUF=$(python -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))
 mkdir -p build
 (
     flock 9
-    for m in preprocessor sampler mem_update_graph mapped_scatter chunkio; do
-        if [ ! -f "$m$SUF" ]; then
-            CC="$GCC_SPACK_ROOT/bin/gcc" CXX="$GCC_SPACK_ROOT/bin/g++" MAX_JOBS="$SLURM_CPUS_PER_TASK" \
-                python setup.py build_ext --inplace || exit 1
-            break
-        fi
+    CC="$GCC_SPACK_ROOT/bin/gcc" CXX="$GCC_SPACK_ROOT/bin/g++" MAX_JOBS="$SLURM_CPUS_PER_TASK" \
+        python setup.py build_ext || exit 1
+    for f in build/lib.*/*"$SUF"; do
+        cmp -s "$f" "${f##*/}" || { cp "$f" "${f##*/}.tmp$$" && mv -f "${f##*/}.tmp$$" "${f##*/}"; } || exit 1
     done
 ) 9>build/.build.lock || exit 1
 

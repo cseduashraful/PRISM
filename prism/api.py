@@ -40,6 +40,7 @@ class PrismConfig:
     decoder: str = "fc"
     embedding: str = "gat"
     val_neg: int = 5
+    neg_chunk: int = 1
     offload_mode: str = "auto"
     tensor_store_mode: str = "on"
     cache_data_on_gpu: bool = True
@@ -207,6 +208,7 @@ class PrismExperiment:
             "decoder": cfg.decoder,
             "embedding": cfg.embedding,
             "val_neg": cfg.val_neg,
+            "neg_chunk": cfg.neg_chunk,
             "known_dsts": None,
             "data_cache": self.data_cache,
         }

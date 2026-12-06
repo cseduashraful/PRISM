@@ -46,8 +46,9 @@ using std::vector;
 // =======================
 
 struct ChunkResultLite {
-    vector<vector<int64_t>> chunk_map;     // [num_nodes][max_chunk_per_node], -1 if none
-    vector<vector<double>>  chunk_last_ts; // [num_nodes][max_chunk_per_node]
+    vector<int64_t> node_first;
+    vector<int64_t> node_end;
+    vector<double>  chunk_last_ts;
     int64_t chunk_size{0};
     int64_t total_chunks{0};
     std::string ts_path, eid_path, other_path, out_dir;
@@ -65,10 +66,10 @@ static inline size_t shard_id_for(int64_t node, size_t num_shards) {
 }
 
 ChunkResultLite preprocess_streaming(
-    const vector<int64_t>& src,
-    const vector<int64_t>& dst,
-    const vector<double>&  ts,
-    const vector<int64_t>& eid,
+    py::array_t<int64_t, py::array::c_style | py::array::forcecast> src_arr,
+    py::array_t<int64_t, py::array::c_style | py::array::forcecast> dst_arr,
+    py::array_t<double, py::array::c_style | py::array::forcecast>  ts_arr,
+    py::array_t<int64_t, py::array::c_style | py::array::forcecast> eid_arr,
     int64_t num_nodes,
     int chunk_size = 4,
     int max_chunk_per_node = 3,
@@ -91,7 +92,11 @@ ChunkResultLite preprocess_streaming(
     }
 
     // Phase 1: stream records to shards (append-only)
-    const size_t M = src.size();
+    const int64_t* src = src_arr.data();
+    const int64_t* dst = dst_arr.data();
+    const double*  ts  = ts_arr.data();
+    const int64_t* eid = eid_arr.data();
+    const size_t M = src_arr.size();
     for (size_t i = 0; i < M; ++i) {
         int64_t u = src[i], v = dst[i];
         double  t = ts[i];
@@ -118,8 +123,9 @@ ChunkResultLite preprocess_streaming(
 
     const double INF = std::numeric_limits<double>::infinity();
 
-    vector<vector<int64_t>> chunk_map(num_nodes, vector<int64_t>(max_chunk_per_node, -1));
-    vector<vector<double>>  chunk_last_ts(num_nodes, vector<double>(max_chunk_per_node, INF));
+    vector<int64_t> node_first(num_nodes, 0);
+    vector<int64_t> node_end(num_nodes, 0);
+    vector<double>  chunk_last_ts;
 
     int64_t global_chunk_id = 0;
 
@@ -142,7 +148,9 @@ ChunkResultLite preprocess_streaming(
 
         std::sort(recs.begin(), recs.end(), [](const DiskEdge& a, const DiskEdge& b){
             if (a.node != b.node) return a.node < b.node;
-            return a.ts < b.ts;
+            if (a.ts != b.ts) return a.ts < b.ts;
+            if (a.eid != b.eid) return a.eid < b.eid;
+            return a.other < b.other;
         });
 
         size_t i = 0;
@@ -152,6 +160,7 @@ ChunkResultLite preprocess_streaming(
             while (j < recs.size() && recs[j].node == node) ++j; // [i, j)
 
             size_t deg = j - i;
+            node_first[node] = global_chunk_id;
             for (size_t start = 0; start < deg; start += (size_t)chunk_size) {
                 size_t end = std::min(start + (size_t)chunk_size, deg);
                 size_t len = end - start;
@@ -172,15 +181,11 @@ ChunkResultLite preprocess_streaming(
                 eid_out.write(reinterpret_cast<const char*>(e_chunk.data()), sizeof(int64_t) * chunk_size);
                 other_out.write(reinterpret_cast<const char*>(o_chunk.data()), sizeof(int64_t) * chunk_size);
 
-                // per-node metadata: first max_chunk_per_node chunks
-                int64_t local_idx = (int64_t)(start / (size_t)chunk_size);
-                if (local_idx < (int64_t)chunk_last_ts[node].size()) {
-                    chunk_map[node][local_idx] = global_chunk_id;
-                    chunk_last_ts[node][local_idx] = t_chunk[ (len == (size_t)chunk_size) ? (chunk_size - 1) : (len - 1) ];
-                }
+                chunk_last_ts.push_back(t_chunk[ (len == (size_t)chunk_size) ? (chunk_size - 1) : (len - 1) ]);
 
                 ++global_chunk_id;
             }
+            node_end[node] = global_chunk_id;
 
             i = j;
         }
@@ -190,7 +195,7 @@ ChunkResultLite preprocess_streaming(
     eid_out.close();
     other_out.close();
 
-    return { std::move(chunk_map), std::move(chunk_last_ts),
+    return { std::move(node_first), std::move(node_end), std::move(chunk_last_ts),
              (int64_t)chunk_size, global_chunk_id,
              ts_path, eid_path, other_path, out_dir };
 }
@@ -453,8 +458,12 @@ PYBIND11_MODULE(chunkio, m) {
 
     // --- Results DTO
     py::class_<ChunkResultLite>(m, "ChunkResultLite")
-        .def_readonly("chunk_map",     &ChunkResultLite::chunk_map)
-        .def_readonly("chunk_last_ts", &ChunkResultLite::chunk_last_ts)
+        .def_property_readonly("node_first", [](const ChunkResultLite& r) {
+            return py::array_t<int64_t>((py::ssize_t)r.node_first.size(), r.node_first.data()); })
+        .def_property_readonly("node_end", [](const ChunkResultLite& r) {
+            return py::array_t<int64_t>((py::ssize_t)r.node_end.size(), r.node_end.data()); })
+        .def_property_readonly("chunk_last_ts", [](const ChunkResultLite& r) {
+            return py::array_t<double>((py::ssize_t)r.chunk_last_ts.size(), r.chunk_last_ts.data()); })
         .def_readonly("chunk_size",    &ChunkResultLite::chunk_size)
         .def_readonly("total_chunks",  &ChunkResultLite::total_chunks)
         .def_readonly("ts_path",       &ChunkResultLite::ts_path)

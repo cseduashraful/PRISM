@@ -1,3 +1,5 @@
+import os
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 from modules.data_utils import read_data #, get_TCSR, get_TCSR_py, verify_tcsr
 from modules.train_utils import train as actrain, test_new as test, train_with_custom_neg_sampler
 from modules.memory_module import DAATGNMemory, DAAAPANMemory, DA_APANMemory
@@ -41,6 +43,7 @@ def main():
     # custom_parser.add_argument('--ns', type=bool, default=True)
     custom_parser.add_argument('--no-ns', dest='ns', action='store_false', help='Disable negative sampling')
     custom_parser.add_argument('--full_test', action='store_true', help='Do not consider val_neg for test')
+    custom_parser.add_argument('--neg_chunk', type=int, default=1)
     custom_parser.add_argument('--chunk_size', type=int, default=256)
     custom_parser.add_argument('--skip_cnt', type=int, default=16)
     custom_parser.add_argument('--m_pass', type=int, default=3)
@@ -105,6 +108,7 @@ def main():
     args.val_neg = custom_args.val_neg
     args.load_ns = custom_args.ns
     args.full_test = custom_args.full_test
+    args.neg_chunk = custom_args.neg_chunk
     args.chunk_size = custom_args.chunk_size
     args.skip_cnt = custom_args.skip_cnt
     args.m_pass = custom_args.m_pass 
@@ -307,6 +311,7 @@ def main():
             'decoder': args.decoder,
             'embedding': args.embedding,
             'val_neg': args.val_neg,
+            'neg_chunk': args.neg_chunk,
             'known_dsts': known_dsts,
             'data_cache': data_cache,
         }

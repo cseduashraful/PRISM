@@ -419,12 +419,13 @@ def strict_cutoff(row_t, batch_t):
     return torch.searchsorted(batch_t.contiguous(), row_t.contiguous())
 
 
-def causal_meta(n_rows, n_first, root_ts, first_hop_edge_index, own_first_hop):
+def causal_meta(n_rows, n_first, root_ts, first_hop_edge_index, own_first_hop, bs):
     device = root_ts.device
     n_query = root_ts.size(0)
     kind = torch.full((n_rows,), 2, dtype=torch.long, device=device)
     kind[n_query:n_first] = 1
     kind[:n_query] = 0
+    kind[2 * bs:n_query] = 3
     row_t = torch.full((n_rows,), float('-inf'), dtype=root_ts.dtype, device=device)
     row_t[:n_query] = root_ts
     owner = torch.cat([first_hop_edge_index[1], torch.arange(n_query, device=device)])
@@ -704,9 +705,9 @@ def train(targs, max_seen_id):
                 src_re = torch.arange(bs)
                 pos_re = torch.arange(bs, 2*bs)
                 neg_re = torch.arange(2*bs, 3*bs)
-                meta = causal_meta(n_id.shape[0], n_first, root_ts, first_hop_edge_index, own_first_hop)
-                pos_out = model['link_pred'](z, edge_index, torch.stack([src_re,pos_re]), 2, cn_time_decay=False, time_info=time_info, meta=meta)
-                neg_out = model['link_pred'](z, edge_index, torch.stack([src_re,neg_re]), 2, cn_time_decay=False, time_info=time_info, meta=meta)
+                meta = causal_meta(n_id.shape[0], n_first, root_ts, first_hop_edge_index, own_first_hop, bs)
+                out = model['link_pred'](z, edge_index, torch.stack([torch.cat([src_re, src_re]), torch.cat([pos_re, neg_re])]), 2, cn_time_decay=False, time_info=time_info, meta=meta)
+                pos_out, neg_out = out[:bs], out[bs:]
 
             else:
                 pos_out = model['link_pred'](z[0:bs], z[bs:2*bs])
@@ -726,9 +727,9 @@ def train(targs, max_seen_id):
             last_update = torch.cat([last_update[remap], last_update[3*bs:]])
 
             model['memory'].update_state_v2(
-                mem_graph_quad_uf[2], remap, bs, 
-                src, pos_dst, t, msg, 
-                n_id, last_update, z_m)
+                mem_graph_quad_uf[2:4], remap, bs,
+                src, pos_dst, t, msg,
+                n_id, last_update, z_m, max_seen_eid + 1)
             model['memory'].detach()
 
             total_loss += float(loss) * batch.num_events
@@ -819,11 +820,13 @@ def test_new(targs, max_seen_id, split_mode):
         bs = pos_src.shape[0]
         preds = []
 
-        for i in range(num_neg):
+        chunk = targs.get('neg_chunk', 1) if deliver_to == "self" else 1
+        for i in range(0, num_neg, chunk):
             # print(i)
             # breakpoint()
-            neg_dst = neg_batch_tensor_T[i]
-            root_ts = torch.cat([pos_t, pos_t, pos_t], dim = 0).double().to(device)
+            neg_dst = neg_batch_tensor_T[i:i + chunk].reshape(-1)
+            nq = 2 * bs + neg_dst.shape[0]
+            root_ts = pos_t.repeat(nq // bs).double().to(device)
             root_nodes = torch.cat([pos_src, pos_dst, neg_dst], dim = 0).to(device)
             # breakpoint()
             n_id, e_id, edge_index = neighbor_loader.sample(root_nodes, root_ts)
@@ -898,15 +901,15 @@ def test_new(targs, max_seen_id, split_mode):
                 z_m, last_update = model['memory'](n_id, mem_graph_quad[0:2,:], b_t, b_raw_msg, b_isrc, delivery_addr = mem_graph_quad[2])
 
 
-                remap_partial = model['memory'].mem_graph(n_id[:3*bs], strict_cutoff(root_ts, root_ts[:bs]), pos_src, pos_dst)
-                remap_fall_back = neighbor_loader.assoc[n_id[:3*bs]]
+                remap_partial = model['memory'].mem_graph(n_id[:nq], strict_cutoff(root_ts, root_ts[:bs]), pos_src, pos_dst)
+                remap_fall_back = neighbor_loader.assoc[n_id[:nq]]
                 remap = torch.where(remap_partial != -1, remap_partial, remap_fall_back)
 
-                z_m = torch.cat([z_m[remap], z_m[3*bs:]])
-                last_update = torch.cat([last_update[remap], last_update[3*bs:]])
+                z_m = torch.cat([z_m[remap], z_m[nq:]])
+                last_update = torch.cat([last_update[remap], last_update[nq:]])
 
                 row_t = root_ts.new_full((n_id.shape[0],), root_ts.min())
-                row_t[:3*bs] = root_ts
+                row_t[:nq] = root_ts
                 ei_src_all = model['memory'].mem_graph(n_id[edge_index[0,:]], strict_cutoff(row_t[edge_index[1,:]], root_ts[:bs]), pos_src, pos_dst)
                 updated_src = torch.where(ei_src_all != -1, ei_src_all, edge_index[0, :])
                 edge_index = torch.stack([updated_src, edge_index[1,:]])
@@ -936,26 +939,18 @@ def test_new(targs, max_seen_id, split_mode):
                     _cached_or_host_lookup(cached_msg, data.msg, e_id, device),
                 )
 
+            src_re = torch.arange(bs, device=device).repeat(nq // bs - 1 - (i > 0))
+            dst_re = torch.arange(bs if i == 0 else 2 * bs, nq, device=device)
             if decoder == "NCN":
                 # pos_out = model['link_pred'](z[0:bs], z[bs:2*bs])
                 # neg_out = model['link_pred'](z[0:bs], z[2*bs:3*bs])
 
                 time_info = (last_update, pos_t)
-                src_re = torch.arange(bs)
-                pos_re = torch.arange(bs, 2*bs)
-                neg_re = torch.arange(2*bs, 3*bs)
-                meta = causal_meta(n_id.shape[0], n_first, root_ts, first_hop_edge_index, own_first_hop)
-                if i == 0:
-                    pos_out = model['link_pred'](z, edge_index, torch.stack([src_re,pos_re]), 2, cn_time_decay=False, time_info=time_info, meta=meta)
-                    preds.append(pos_out)
-                neg_out = model['link_pred'](z, edge_index, torch.stack([src_re,neg_re]), 2, cn_time_decay=False, time_info=time_info, meta=meta)
-                preds.append(neg_out)
+                meta = causal_meta(n_id.shape[0], n_first, root_ts, first_hop_edge_index, own_first_hop, bs)
+                out = model['link_pred'](z, edge_index, torch.stack([src_re, dst_re]), 2, cn_time_decay=False, time_info=time_info, meta=meta)
             else:
-                if i == 0:
-                    pos_out = model['link_pred'](z[0:bs], z[bs:2*bs])
-                    preds.append(pos_out)
-                neg_out = model['link_pred'](z[0:bs], z[2*bs:3*bs])
-                preds.append(neg_out)
+                out = model['link_pred'](z[src_re], z[dst_re])
+            preds.append(out.view(-1, bs).T)
             
             # torch.cuda.empty_cache()
             # Free all temporary variables from the current negative sample loop
@@ -974,20 +969,20 @@ def test_new(targs, max_seen_id, split_mode):
         all_y_preds = torch.cat(preds, dim=1)
         del preds
         # breakpoint()
-        for i in range(all_y_preds.size(0)):
-            y_pred = all_y_preds[i]  # shape [1000]
-            if evaluator is not None:
+        pos_pred, neg_pred = all_y_preds[:, :1], all_y_preds[:, 1:]
+        if evaluator is None:
+            perf_list.append((1.0 / (1 + (neg_pred >= pos_pred).sum(1)).double()).float().cpu())
+        elif metric == 'mrr':
+            perf_list.append((1.0 / (0.5 * ((neg_pred > pos_pred).sum(1) + (neg_pred >= pos_pred).sum(1)) + 1)).cpu())
+        else:
+            for i in range(all_y_preds.size(0)):
+                y_pred = all_y_preds[i]  # shape [1000]
                 input_dict = {
                     "y_pred_pos": np.array([y_pred[0].item()]),
                     "y_pred_neg": np.array(y_pred[1:].cpu()),
                     "eval_metric": [metric],
                 }
-                perf_list.append(evaluator.eval(input_dict)[metric])
-            else:
-                pos_score = y_pred[0]
-                neg_scores = y_pred[1:]
-                rank = 1 + (neg_scores >= pos_score).sum().item()
-                perf_list.append(1.0 / float(rank))
+                perf_list.append(torch.tensor([evaluator.eval(input_dict)[metric]]))
         if deliver_to == "neighbor":
             root_ts = torch.cat([pos_t, pos_t], dim = 0).double().to(device)
             root_nodes = torch.cat([pos_src, pos_dst], dim = 0).to(device)
@@ -1030,12 +1025,12 @@ def test_new(targs, max_seen_id, split_mode):
             # update_state(n_id, z, last_update, store_quad, dataset['data'].t[store_eid].to(device), dataset['data'].msg[store_eid])
         else:
             model['memory'].update_state_v2(
-                mem_graph_quad[2], remap, bs, 
-                pos_src.to(device), pos_dst.to(device), pos_t.to(device), pos_msg.to(device), 
-                n_id, last_update, z_m)        
+                mem_graph_quad[2:4], remap, bs,
+                pos_src.to(device), pos_dst.to(device), pos_t.to(device), pos_msg.to(device),
+                n_id, last_update, z_m, max_seen_eid + 1)        
 
         max_seen_eid += bs
-    perf_metrics = float(torch.tensor(perf_list).mean())
+    perf_metrics = float(torch.cat(perf_list).mean())
 
     return perf_metrics, max_seen_eid
 

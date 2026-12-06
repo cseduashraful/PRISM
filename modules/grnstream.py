@@ -31,10 +31,10 @@ class GRN_Stream:
             outdir = "preproc_out/" + folder_name
             atexit.register(shutil.rmtree, os.path.abspath(outdir), True)
             tci_stream = chunkio.preprocess_streaming(
-                data.src.tolist(),
-                data.dst.tolist(),
-                data.t.double().tolist(),
-                torch.arange(data.src.shape[0]).tolist(),
+                data.src.numpy(),
+                data.dst.numpy(),
+                data.t.double().numpy(),
+                torch.arange(data.src.shape[0]).numpy(),
                 data.num_nodes,
                 chunk_size=chunk_size,
                 max_chunk_per_node=max_chunk_per_node,
@@ -60,10 +60,10 @@ class GRN_Stream:
 
         try:
             tci_data = preprocessor.preprocess(
-                data.src.tolist(),
-                data.dst.tolist(),
-                data.t.double().tolist(),
-                torch.arange(data.src.shape[0]).tolist(),
+                data.src.numpy(),
+                data.dst.numpy(),
+                data.t.double().numpy(),
+                torch.arange(data.src.shape[0]).numpy(),
                 data.num_nodes,
                 chunk_size,
                 max_chunk_per_node,
@@ -102,8 +102,9 @@ class GRN_Stream:
         self.cache_size = cache_size
         self.cache = chunkio.TorchChunkCache(outdir, self.chunk_size, self.cache_size)
         # Preprocess and store TCI structure on CPU
-        self.chunk_map = torch.tensor(sampler_data.chunk_map, dtype=torch.long, device=device)
-        self.chunk_last_ts = torch.tensor(sampler_data.chunk_last_ts, dtype=torch.float64, device=device)
+        self.node_first = torch.from_numpy(sampler_data.node_first).to(device)
+        self.node_end = torch.from_numpy(sampler_data.node_end).to(device)
+        self.chunk_last_ts = torch.from_numpy(sampler_data.chunk_last_ts).to(device)
 
         self.sampler_data = sampler_data
         # self.ts_chunks_all_cpu = torch.tensor(sampler_data['ts_chunks'], dtype=torch.float64, pin_memory=True)
@@ -131,12 +132,12 @@ class GRN_Stream:
         # print("root ts: ", root_ts)
 #         chunk_map = chunk_map.contiguous()
 # chunk_last_ts = chunk_last_ts.contiguous()
-        chunk_ids, previous_chunk_ids = sampler.find_chunk_from_last_ts(
+        chunk_ids, previous_chunk_ids = sampler.find_chunk_csr(
             root_node,
             root_ts,
-            self.chunk_map,
-            self.chunk_last_ts,
-            self.max_chunk_per_node
+            self.node_first,
+            self.node_end,
+            self.chunk_last_ts
         )
         # breakpoint()
         # print("after")

@@ -170,10 +170,26 @@ class DAATGNMemory(torch.nn.Module):
 
         # return memory, last_update
 
-    def update_state_v2(self, all_nodes, ei_src, bs, src, pos_dst, t, msg, n_id, last_update, z ):
-        used = ei_src.unique()
-        all = all_nodes.unique()
-        not_used = all[~torch.isin(all, used)]
+    def update_state_v2(self, deliveries, ei_src, bs, src, pos_dst, t, msg, n_id, last_update, z, first_eid):
+        n_rows = n_id.size(0)
+        keep = torch.ones_like(n_id, dtype=torch.bool)
+        keep[2 * bs:ei_src.size(0)] = False
+        rows = torch.cat([ei_src, torch.arange(ei_src.size(0), n_rows, device=n_id.device)])[keep]
+        n_id, last_update, z = n_id[keep], last_update[keep], z[keep]
+        unique_nid, inverse = torch.unique(n_id, return_inverse=True)
+        max_val, argmax_idx = scatter_max(last_update, inverse, dim=0)
+        valid_mask = max_val > 0
+        final_indices = argmax_idx[valid_mask]
+        m_last_update = last_update[final_indices]
+        m_nid = n_id[final_indices]
+        m_memory = z[final_indices]
+
+        written = torch.full((self.num_nodes,), -1, dtype=torch.long, device=n_id.device)
+        written[m_nid] = rows[final_indices]
+        events = torch.arange(2 * bs, device=n_id.device)
+        w = written[torch.cat([src, pos_dst])]
+        applied = (w >= 0) & torch.isin((first_eid + events % bs) * n_rows + w, deliveries[1] * n_rows + deliveries[0])
+        not_used = events[~applied]
         is_src = not_used<bs
         not_used = not_used % bs
 
@@ -188,14 +204,6 @@ class DAATGNMemory(torch.nn.Module):
         d_store_dst = src[d_store_indx]
         d_store_t = t[d_store_indx]
         d_store_msg = msg[d_store_indx]
-
-        unique_nid, inverse = torch.unique(n_id, return_inverse=True)
-        max_val, argmax_idx = scatter_max(last_update, inverse, dim=0)
-        valid_mask = max_val > 0
-        final_indices = argmax_idx[valid_mask]
-        m_last_update = last_update[final_indices]
-        m_nid = n_id[final_indices]
-        m_memory = z[final_indices]
 
         self.memory[m_nid] = m_memory
         self.last_update[m_nid] = m_last_update

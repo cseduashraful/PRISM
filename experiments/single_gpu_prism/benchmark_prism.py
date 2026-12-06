@@ -742,6 +742,7 @@ def prepare_batch(
             preprocess_payload = {
                 "mem_graph_quad": mem_graph_quad,
                 "mem_graph_quad_uf": mem_graph_quad,
+                "first_eid": max_seen_eid + 1,
                 "remap": remap,
                 "b_eid": b_eid,
                 "b_eid_cpu": b_eid_cpu,
@@ -1023,7 +1024,7 @@ def execute_train_step(
                 dim=0,
             )
             model["memory"].update_state_v2(
-                prepared["mem_graph_quad_uf"][2],
+                prepared["mem_graph_quad_uf"][2:4],
                 prepared["remap"],
                 prepared["batch_len"],
                 prepared["src"],
@@ -1033,6 +1034,7 @@ def execute_train_step(
                 prepared["n_id"],
                 last_update_update,
                 z_update,
+                prepared["first_eid"],
             )
         model["memory"].detach()
         memory_update_time = timed_region_end(memory_update_start, device)
