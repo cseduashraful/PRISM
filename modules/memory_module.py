@@ -527,7 +527,10 @@ class DAATGNMemory(torch.nn.Module):
         if self.training and not mode:
             # Flush message store to memory in case we just entered eval mode.
             # breakpoint()
-            self._update_memory(torch.arange(self.num_nodes, device=self.memory.device))
+            n_id = torch.arange(self.num_nodes, device=self.memory.device)
+            out = [self._get_updated_memory(c) for c in n_id.split(1 << 18)]
+            self.memory[n_id] = torch.cat([m for m, _ in out])
+            self.last_update[n_id] = torch.cat([l for _, l in out])
             self._reset_message_store()
         super().train(mode)
 
