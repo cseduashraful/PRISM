@@ -115,12 +115,9 @@ class NCNPredictor(torch.nn.Module):
             adj0 = SparseTensor.eye(id_num, device=x.device)
             adj1 = SparseTensor.from_edge_index(torch.cat((edge_index, torch.stack([edge_index[1], edge_index[0]])),dim=-1), 
                                                 sparse_sizes=(id_num, id_num)).fill_value_(1.0).coalesce().to(x.device)
-            adj2 = adj1.matmul(adj1) # self: fake 2 hop
-            k3cycle = adj2.matmul(adj1)
-            i_0_v, i_1_v, i_2_v, j_0_v, j_1_v, j_2_v = (
-                adj0[tar_i], adj1[tar_i], adj2[tar_i],
-                adj0[tar_j], adj1[tar_j], adj2[tar_j]
-            )
+            i_0_v, i_1_v, j_0_v, j_1_v = adj0[tar_i], adj1[tar_i], adj0[tar_j], adj1[tar_j]
+            i_2_v, j_2_v = i_1_v.matmul(adj1), j_1_v.matmul(adj1)
+            k3_i, k3_j = (i_2_v * i_1_v).sum(dim=1), (j_2_v * j_1_v).sum(dim=1)
             if meta is not None:
                 i_1_v, j_1_v = causal_filter(i_1_v, meta, tar_i, tar_j), causal_filter(j_1_v, meta, tar_i, tar_j)
                 i_2_v = causal_filter(i_1_v.matmul(adj1), meta, tar_i, tar_j)
@@ -151,8 +148,8 @@ class NCNPredictor(torch.nn.Module):
             delta_2_1 = j_1_v * j_1_v * u_v_value
             row, col, value = cn_1_1.coo()
             neg_cn_1_1 = SparseTensor(row=row, col=col, value=-value, sparse_sizes=cn_1_1.sparse_sizes()).to_device(x.device)
-            delta_2_2 = (i_1_e * k3cycle[tar_i, tar_i].to_dense().diag().reshape(-1, 1) + 
-                         j_1_e * k3cycle[tar_j, tar_j].to_dense().diag().reshape(-1, 1) + neg_cn_1_1) * u_v_value
+            delta_2_2 = (i_1_e * k3_i.reshape(-1, 1) +
+                         j_1_e * k3_j.reshape(-1, 1) + neg_cn_1_1) * u_v_value
             special_2_2 = cn_1_1.matmul(adj1)
             if meta is not None:
                 special_2_2 = causal_filter(special_2_2, meta, tar_i, tar_j)
