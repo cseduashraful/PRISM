@@ -167,7 +167,7 @@ test_result = exp.test()        # run test once, separately
 - `offload_mode="auto"`: sampler offloading mode (`"off"`, `"on"`, `"auto"`).
 - `tensor_store_mode="on"`: DAATGNMemory tensor-store mode (`"on"`, `"off"`, `"verify"`), same behavior as `main.py --tensor-store-mode`.
 - `cache_data_on_gpu=True`: cache dataset tensors (`t/msg/src`) on GPU at startup when CUDA is available.
-- `chunk_size=256`: temporal chunk size used by sampler preprocessing.
+- `chunk_size=16`: temporal chunk size used by sampler preprocessing.
 - `skip_cnt=16`: skip/coalescing control used in neighbor-delivery path.
 - `m_pass=3`: number of intra-batch memory refinement passes.
 - `load_ns=True`: whether to load precomputed offline negatives for built-in datasets.
@@ -279,7 +279,7 @@ print(result["summary"])  # includes best_val_mean/std and test_mean/std
 | `--no-ns`      | Disable loading offline negative samples for built-in datasets. By default negatives are loaded when available. |
 | `--neg_chunk`  | Negatives scored per evaluation pass; larger is faster but uses more GPU memory, same results *(Default: 1)* |
 | `--full_test`  | Test with all available negatives, ignoring `--val_neg` (which otherwise applies to test too) |
-| `--chunk_size` | Temporal chunk size used in GRN-Stream preprocessing *(Default: 256)*                     |
+| `--chunk_size` | Temporal chunk size used in GRN-Stream preprocessing *(Default: 16)*                      |
 | `--skip_cnt`   | Skip/coalescing control for neighbor-delivery sampling path *(Default: 16)*               |
 | `--m_pass`     | Number of intra-batch memory refinement passes *(Default: 3)*                             |
 | `--offload-mode` | Sampler backend mode: `off` (in-memory), `on` (disk offload), `auto` (fallback/switch) *(Default: auto)* |

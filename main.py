@@ -44,7 +44,7 @@ def main():
     custom_parser.add_argument('--no-ns', dest='ns', action='store_false', help='Disable negative sampling')
     custom_parser.add_argument('--full_test', action='store_true', help='Do not consider val_neg for test')
     custom_parser.add_argument('--neg_chunk', type=int, default=1)
-    custom_parser.add_argument('--chunk_size', type=int, default=256)
+    custom_parser.add_argument('--chunk_size', type=int, default=16)
     custom_parser.add_argument('--skip_cnt', type=int, default=16)
     custom_parser.add_argument('--m_pass', type=int, default=3)
     custom_parser.add_argument('--patience', type=int, default=None)

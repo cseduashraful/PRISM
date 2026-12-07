@@ -44,7 +44,7 @@ class PrismConfig:
     offload_mode: str = "auto"
     tensor_store_mode: str = "on"
     cache_data_on_gpu: bool = True
-    chunk_size: int = 256
+    chunk_size: int = 16
     skip_cnt: int = 16
     m_pass: int = 3
     load_ns: bool = True
