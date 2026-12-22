@@ -536,13 +536,6 @@ def train(targs, max_seen_id):
             #     breakpoint()
             # print("Memgraph Constructed")
             # breakpoint()
-            b_eid = mem_graph_quad[3]#e_id[bmsk]
-            b_eid_cpu = b_eid.cpu().long()
-            # print(b_eid_cpu)
-            # breakpoint()
-            b_t = dataset['data'].t[b_eid_cpu].to(device)
-            b_raw_msg = dataset['data'].msg[b_eid_cpu].to(device)
-            # z, last_update = model['memory'](n_id, mem_graph_quad, b_t, b_raw_msg, data = dataset['data'])
 
 
 
